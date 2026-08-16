@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Study Buddy</title>
+<style>
+  body { font-family: -apple-system, Arial, sans-serif; max-width: 700px; margin: 40px auto; padding: 0 20px; background: #0f172a; color: #e2e8f0; }
+  h1 { color: #38bdf8; }
+  textarea { width: 100%; height: 150px; padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font-size: 15px; box-sizing: border-box; }
+  button { background: #38bdf8; color: #0f172a; border: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; font-size: 15px; cursor: pointer; margin-top: 12px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .question { background: #1e293b; padding: 16px; border-radius: 8px; margin-top: 16px; }
+  .option { display: block; width: 100%; text-align: left; margin-top: 8px; padding: 10px; border-radius: 6px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; cursor: pointer; }
+  .option.correct { background: #14532d; border-color: #22c55e; }
+  .option.wrong { background: #450a0a; border-color: #ef4444; }
+  #summary { background: #1e293b; padding: 16px; border-radius: 8px; margin-top: 16px; }
+  #status { color: #94a3b8; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<h1>📚 AI Study Buddy</h1>
+<p>Paste your notes or a topic below. AI will summarize it, generate a quiz, and remember your weak spots for next time.</p>
+
+<textarea id="notes" placeholder="Paste your notes here, or just type a topic like 'the French Revolution'..."></textarea>
+<br>
+<button id="generateBtn" onclick="generateQuiz()">Generate My Quiz</button>
+<p id="status"></p>
+
+<div id="weakSpots"></div>
+<div id="summary"></div>
+<div id="quiz"></div>
+
+<script>
+// PASTE YOUR GOOGLE AI STUDIO API KEY BETWEEN THE QUOTES BELOW
+const API_KEY = "PASTE_YOUR_KEY_HERE";
+
+// --- Weak spot memory (this is the feature that makes the project original) ---
+function getWeakSpots() {
+  return JSON.parse(localStorage.getItem("weakSpots") || "[]");
+}
+function saveWeakSpot(questionText) {
+  const spots = getWeakSpots();
+  spots.push(questionText);
+  // keep only the most recent 10 so the prompt doesn't get too long
+  localStorage.setItem("weakSpots", JSON.stringify(spots.slice(-10)));
+}
+function renderWeakSpots() {
+  const spots = getWeakSpots();
+  const div = document.getElementById("weakSpots");
+  if (spots.length === 0) { div.innerHTML = ""; return; }
+  div.innerHTML = `<div class="question"><strong>🧠 Your weak spots so far:</strong><br>` +
+    spots.map(s => `• ${s}`).join("<br>") + `</div>`;
+}
+renderWeakSpots(); // show on page load
+
+async function generateQuiz() {
+  const notes = document.getElementById("notes").value.trim();
+  if (!notes) { alert("Please paste some notes or a topic first."); return; }
+
+  const btn = document.getElementById("generateBtn");
+  const status = document.getElementById("status");
+  btn.disabled = true;
+  status.innerText = "Generating your quiz with AI...";
+  document.getElementById("summary").innerHTML = "";
+  document.getElementById("quiz").innerHTML = "";
+
+  const weakSpots = getWeakSpots();
+  const weakSpotNote = weakSpots.length
+    ? `\n\nThe student has previously struggled with these questions/topics — where relevant, weight the new quiz toward these weak areas: ${weakSpots.join("; ")}`
+    : "";
+
+  const prompt = `You are a study assistant. Based on the following notes/topic, do two things:
+1. Write a short 2-3 sentence summary.
+2. Create exactly 4 multiple-choice quiz questions to test understanding, each with 4 options and one correct answer.
+
+Respond ONLY with valid JSON in this exact format, no markdown, no extra text:
+{
+  "summary": "...",
+  "questions": [
+    { "question": "...", "options": ["...", "...", "...", "..."], "correctIndex": 0, "explanation": "..." }
+  ]
+}
+
+Notes/topic:
+${notes}${weakSpotNote}`;
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${API_KEY}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      }
+    );
+
+    const data = await response.json();
+    let text = data.candidates[0].content.parts[0].text;
+    text = text.replace(/```json|```/g, "").trim();
+    const result = JSON.parse(text);
+
+    document.getElementById("summary").innerHTML = `<strong>Summary:</strong> ${result.summary}`;
+
+    const quizDiv = document.getElementById("quiz");
+    result.questions.forEach((q, qIndex) => {
+      const qDiv = document.createElement("div");
+      qDiv.className = "question";
+      qDiv.innerHTML = `<strong>Q${qIndex + 1}: ${q.question}</strong>`;
+      q.options.forEach((opt, oIndex) => {
+        const optBtn = document.createElement("button");
+        optBtn.className = "option";
+        optBtn.innerText = opt;
+        optBtn.onclick = () => {
+          const allOpts = qDiv.querySelectorAll(".option");
+          allOpts.forEach(o => o.disabled = true);
+          if (oIndex === q.correctIndex) {
+            optBtn.classList.add("correct");
+          } else {
+            optBtn.classList.add("wrong");
+            allOpts[q.correctIndex].classList.add("correct");
+            saveWeakSpot(q.question);
+            renderWeakSpots();
+          }
+          const expl = document.createElement("p");
+          expl.style.color = "#94a3b8";
+          expl.innerText = q.explanation;
+          qDiv.appendChild(expl);
+        };
+        qDiv.appendChild(optBtn);
+      });
+      quizDiv.appendChild(qDiv);
+    });
+
+    status.innerText = "Done! Click an answer to check yourself.";
+  } catch (err) {
+    status.innerText = "Something went wrong. Check your API key and try again.";
+    console.error(err);
+  }
+  btn.disabled = false;
+}
+</script>
+
+</body>
+</html>
